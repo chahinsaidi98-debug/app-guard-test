@@ -1,0 +1,54 @@
+name: guard
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  cheats:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: الفاحص والاختبار الذاتي من فرع الأساس (لا من فرع الطلب)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          for f in scripts/check_cheats.py scripts/selftest_cheats.py .github/workflows/guard.yml; do
+            if ! git cat-file -e "$BASE_SHA:$f" 2>/dev/null; then
+              echo "::error::لا يوجد $f في فرع الأساس. ارفع حزمة الحماية إلى main أولًا."
+              exit 1
+            fi
+            if ! git diff --quiet "$BASE_SHA" HEAD -- "$f"; then
+              echo "::error file=$f::ملف حماية تغيّر في فرع الطلب. المالك يراجعه قبل الدمج."
+              exit 1
+            fi
+            git show "$BASE_SHA:$f" > "$RUNNER_TEMP/$(basename "$f")"
+          done
+          python3 "$RUNNER_TEMP/selftest_cheats.py" "$RUNNER_TEMP/check_cheats.py"
+          python3 "$RUNNER_TEMP/check_cheats.py" "$BASE_SHA"
+  selftest:
+    # يعمل على main وعلى كل طلب. على الطلب يختبر نسخة الطلب نفسها،
+    # والحكم الملزم من job cheats التي تستخدم نسخة الأساس.
+    # المسارات مطلقة لأن الاختبار الذاتي يشغّل الفاحص داخل مجلدات مؤقتة.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 "$PWD/scripts/selftest_cheats.py" "$PWD/scripts/check_cheats.py"
+  secrets:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} 
